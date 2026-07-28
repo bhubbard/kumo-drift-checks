@@ -8,6 +8,8 @@ import {
   HARDCODED_COLOR_PATTERN,
   LEGACY_CLASS_PATTERN,
   UNSAFE_TAILWIND_COLOR_PATTERN,
+  NON_THEMEABLE_COLOR_PATTERN,
+  KUMO_COMPONENT_SCHEMAS,
   SUGGESTIONS,
 } from "./rules.js";
 
@@ -67,6 +69,44 @@ export function scanFile(filePath) {
     for (const match of countMatches(text, UNSAFE_TAILWIND_COLOR_PATTERN)) {
       addViolation("unsafeTailwindColors", node, match[0]);
     }
+    for (const match of countMatches(text, NON_THEMEABLE_COLOR_PATTERN)) {
+      addViolation("nonThemeableColors", node, match[0]);
+    }
+  }
+
+  function inspectJsxAttributes(componentName, attributes, openingNode) {
+    const schema = KUMO_COMPONENT_SCHEMAS[componentName];
+    if (!schema) return;
+
+    for (const attr of attributes) {
+      if (ts.isJsxAttribute(attr) && attr.name && ts.isIdentifier(attr.name)) {
+        const attrName = attr.name.text;
+
+        if (attrName === "variant" && schema.validVariants && attr.initializer && ts.isStringLiteral(attr.initializer)) {
+          const val = attr.initializer.text;
+          if (!schema.validVariants.has(val)) {
+            addViolation(
+              "invalidKumoProps",
+              attr,
+              `<${componentName} variant="${val}">`,
+              `Invalid variant '${val}' for Kumo <${componentName}>. Allowed: ${[...schema.validVariants].join(", ")}`,
+            );
+          }
+        }
+
+        if (attrName === "size" && schema.validSizes && attr.initializer && ts.isStringLiteral(attr.initializer)) {
+          const val = attr.initializer.text;
+          if (!schema.validSizes.has(val)) {
+            addViolation(
+              "invalidKumoProps",
+              attr,
+              `<${componentName} size="${val}">`,
+              `Invalid size '${val}' for Kumo <${componentName}>. Allowed: ${[...schema.validSizes].join(", ")}`,
+            );
+          }
+        }
+      }
+    }
   }
 
   function visit(node) {
@@ -83,10 +123,14 @@ export function scanFile(filePath) {
 
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tagName = node.tagName;
-      if (ts.isIdentifier(tagName) && DEFAULT_RAW_CONTROLS.has(tagName.text)) {
+      if (ts.isIdentifier(tagName)) {
         const tagStr = tagName.text;
-        const suggestion = SUGGESTIONS.rawControls[tagStr] || SUGGESTIONS.general.rawControls;
-        addViolation("rawControls", node, `<${tagStr}>`, suggestion);
+        if (DEFAULT_RAW_CONTROLS.has(tagStr)) {
+          const suggestion = SUGGESTIONS.rawControls[tagStr] || SUGGESTIONS.general.rawControls;
+          addViolation("rawControls", node, `<${tagStr}>`, suggestion);
+        } else if (KUMO_COMPONENT_SCHEMAS[tagStr]) {
+          inspectJsxAttributes(tagStr, node.attributes.properties, node);
+        }
       }
     }
 

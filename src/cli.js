@@ -2,11 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { scanDirectory, emptyCounts } from "./scanner.js";
+import { autoFixDirectory } from "./fixer.js";
 import { DEFAULT_CATEGORIES, loadConfigFile } from "./rules.js";
 
 function parseArgs(args) {
   const flags = {
     update: false,
+    fix: false,
     help: false,
     verbose: false,
     strict: false,
@@ -23,6 +25,8 @@ function parseArgs(args) {
     const arg = args[i];
     if (arg === "--update" || arg === "-u") {
       flags.update = true;
+    } else if (arg === "--fix") {
+      flags.fix = true;
     } else if (arg === "--help" || arg === "-h") {
       flags.help = true;
     } else if (arg === "--verbose" || arg === "-v") {
@@ -61,6 +65,7 @@ Usage:
   npx kumo-drift-check [options]
 
 Options:
+  --fix                 Automatically fix raw controls and legacy cf-* classes in place
   -u, --update          Update/overwrite baseline JSON file with current scan results
   -v, --verbose         Print detailed line numbers, code snippets, and fix suggestions
   --strict              Fail if any violation exists, ignoring the baseline file
@@ -76,7 +81,7 @@ Config Files:
   Automatically loads configuration from 'kumo-drift.config.json' or '.kumodriftrc.json' if present.
 
 Examples:
-  npx kumo-drift-check
+  npx kumo-drift-check --fix
   npx kumo-drift-check --verbose
   npx kumo-drift-check --staged
   npx kumo-drift-check --github-actions
@@ -117,13 +122,13 @@ function generateMarkdownReport(results, regressions, baseline) {
   }
 
   md += `## Breakdown by File\n\n`;
-  md += `| File | Raw Controls | Hardcoded Colors | Legacy Classes | Unsafe Tailwind Colors | Forbidden Imports | Total |\n`;
-  md += `| --- | --- | --- | --- | --- | --- | --- |\n`;
+  md += `| File | Raw Controls | Hardcoded Colors | Legacy Classes | Unsafe Tailwind Colors | Forbidden Imports | Non-Themeable Colors | Invalid Props | Total |\n`;
+  md += `| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n`;
 
   for (const [file, item] of Object.entries(results)) {
     const c = item.counts;
     const fileTotal = Object.values(c).reduce((a, b) => a + b, 0);
-    md += `| \`${file}\` | ${c.rawControls} | ${c.hardcodedColors} | ${c.legacyClasses} | ${c.unsafeTailwindColors} | ${c.forbiddenImports} | **${fileTotal}** |\n`;
+    md += `| \`${file}\` | ${c.rawControls} | ${c.hardcodedColors} | ${c.legacyClasses} | ${c.unsafeTailwindColors} | ${c.forbiddenImports} | ${c.nonThemeableColors || 0} | ${c.invalidKumoProps || 0} | **${fileTotal}** |\n`;
   }
 
   return md;
@@ -151,6 +156,12 @@ export function run(args = process.argv.slice(2)) {
   }
 
   let scanResults = scanDirectory(sourceDirectory, rootDirectory, ignorePatterns);
+
+  if (flags.fix) {
+    const count = autoFixDirectory(scanResults, rootDirectory);
+    console.log(`✨ Auto-fixed Kumo UI issues across ${count} files.`);
+    scanResults = scanDirectory(sourceDirectory, rootDirectory, ignorePatterns);
+  }
 
   if (flags.staged) {
     const stagedFiles = getStagedFiles(rootDirectory);
