@@ -1,0 +1,30 @@
+name: Kumo UI Audit PR Comment Bot
+
+on:
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  kumo-pr-comment:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Kumo Drift Check & Generate Markdown Report
+        run: npx kumo-drift-check --format markdown --output kumo-pr-report.md || true
+
+      - name: Post or Update PR Comment
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          path: kumo-pr-report.md

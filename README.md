@@ -1,6 +1,6 @@
 # kumo-drift-check
 
-Automated CLI tool, ESLint plugin, and AST linter for enforcing **Kumo UI** design system compliance, prop validation, dark mode compatibility, and preventing design drift in React/TypeScript codebases.
+Automated CLI tool, ESLint plugin, and AST linter for enforcing **Kumo UI** design system compliance, prop validation, dark mode compatibility, Storybook audits, and preventing design drift in React/TypeScript codebases.
 
 ## Features
 
@@ -10,11 +10,12 @@ Automated CLI tool, ESLint plugin, and AST linter for enforcing **Kumo UI** desi
 - 💅 **Unsafe Tailwind Utilities**: Identifies arbitrary or hardcoded Tailwind color utility classes (`bg-red-500`, `text-[#...]`).
 - 🌙 **Dark Mode Compatibility**: Flags hardcoded non-themeable colors (`bg-white`, `text-black`) that break when toggling dark mode.
 - 📐 **Component Prop Validation**: Validates variant/size props passed to Kumo components (`Button`, `Badge`, `Text`) against the official Kumo UI component specification.
+- 📖 **Storybook Audit**: Audits component story files (`*.stories.tsx`) for Kumo component compliance.
 - 🪄 **Automated Auto-Fix (`--fix`)**: Automatically refactors raw controls to Kumo components, replaces legacy `cf-*` classes, and injects required imports.
 - 🧩 **ESLint Plugin**: Includes `eslint-plugin-kumo-drift` for real-time IDE linting.
-- 🐙 **GitHub Actions Integration**: Output GitHub Actions inline PR error annotations with `--github-actions`.
+- 🤖 **PR Comment Bot & GitHub Actions**: Generate inline PR annotations (`--github-actions`) and automated sticky Markdown summary PR comments.
 - ⚡ **Git Staged Mode**: Scan only staged files with `--staged` for fast pre-commit hooks.
-- 📊 **Baseline Regression Tracking**: Keeps track of baseline counts so existing legacy debt is tolerated while blocking new regressions.
+- 📊 **Kumo Adoption Score (%)**: Calculates design system adoption percentage across all JSX elements.
 
 ## Usage
 
@@ -42,6 +43,24 @@ npx kumo-drift-check --github-actions
 # Generate Markdown audit report for PRs
 npx kumo-drift-check --format markdown --output kumo-audit.md
 ```
+
+### Pre-Commit Git Hook Integration (`lint-staged` / `husky`)
+
+In your `package.json`:
+
+```json
+{
+  "lint-staged": {
+    "*.{ts,tsx}": [
+      "kumo-drift-check --staged"
+    ]
+  }
+}
+```
+
+### GitHub Action PR Comment Bot
+
+Copy [templates/pr-comment-bot.yml](file:///Users/bhubbard/PROJECTS/kumo-drift-check/templates/pr-comment-bot.yml) to `.github/workflows/kumo-pr-comment.yml` to automatically post or update a design system audit summary comment on every open Pull Request!
 
 ### ESLint Integration (`eslint.config.js` / `.eslintrc.js`)
 
