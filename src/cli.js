@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { execSync } from "node:child_process";
 import { scanDirectory, emptyCounts } from "./scanner.js";
-import { DEFAULT_CATEGORIES } from "./rules.js";
+import { DEFAULT_CATEGORIES, loadConfigFile } from "./rules.js";
 
 function parseArgs(args) {
   const flags = {
@@ -9,6 +10,8 @@ function parseArgs(args) {
     help: false,
     verbose: false,
     strict: false,
+    staged: false,
+    githubActions: false,
     format: "text",
     output: null,
     src: "src",
@@ -26,6 +29,10 @@ function parseArgs(args) {
       flags.verbose = true;
     } else if (arg === "--strict") {
       flags.strict = true;
+    } else if (arg === "--staged") {
+      flags.staged = true;
+    } else if (arg === "--github-actions" || arg === "--gh-annotations") {
+      flags.githubActions = true;
     } else if (arg === "--format" || arg === "-f") {
       flags.format = args[++i] || "text";
     } else if (arg === "--output" || arg === "-o") {
@@ -54,21 +61,37 @@ Usage:
   npx kumo-drift-check [options]
 
 Options:
-  -u, --update        Update/overwrite baseline JSON file with current scan results
-  -v, --verbose       Print detailed line numbers, code snippets, and fix suggestions
-  --strict            Fail if any violation exists, ignoring the baseline file
-  -f, --format <fmt>  Output format: "text" (default), "json", or "markdown"
-  -o, --output <file> Write report output to specified file path
-  -s, --src <dir>     Relative path to source directory (default: "src")
-  -b, --baseline <f>  Path to baseline JSON file (default: "scripts/kumo-drift-baseline.json")
-  -h, --help          Show this help message
+  -u, --update          Update/overwrite baseline JSON file with current scan results
+  -v, --verbose         Print detailed line numbers, code snippets, and fix suggestions
+  --strict              Fail if any violation exists, ignoring the baseline file
+  --staged              Scan only Git staged files (ideal for pre-commit hooks)
+  --github-actions      Format output as GitHub Actions inline workflow annotations
+  -f, --format <fmt>    Output format: "text" (default), "json", or "markdown"
+  -o, --output <file>   Write report output to specified file path
+  -s, --src <dir>       Relative path to source directory (default: "src")
+  -b, --baseline <f>    Path to baseline JSON file (default: "scripts/kumo-drift-baseline.json")
+  -h, --help            Show this help message
+
+Config Files:
+  Automatically loads configuration from 'kumo-drift.config.json' or '.kumodriftrc.json' if present.
 
 Examples:
   npx kumo-drift-check
   npx kumo-drift-check --verbose
+  npx kumo-drift-check --staged
+  npx kumo-drift-check --github-actions
   npx kumo-drift-check --format markdown --output kumo-audit.md
   npx kumo-drift-check --update
 `);
+}
+
+function getStagedFiles(cwd) {
+  try {
+    const output = execSync("git diff --cached --name-only --diff-filter=ACMR", { cwd, encoding: "utf8" });
+    return output.split("\n").filter((f) => f.trim().length > 0 && /\.(?:ts|tsx)$/.test(f));
+  } catch {
+    return null;
+  }
 }
 
 function generateMarkdownReport(results, regressions, baseline) {
@@ -115,15 +138,30 @@ export function run(args = process.argv.slice(2)) {
   }
 
   const rootDirectory = flags.cwd;
-  const sourceDirectory = path.resolve(rootDirectory, flags.src);
-  const baselinePath = path.resolve(rootDirectory, flags.baseline);
+  const config = loadConfigFile(rootDirectory);
+
+  const srcDir = config.src || flags.src;
+  const baselinePath = path.resolve(rootDirectory, config.baseline || flags.baseline);
+  const sourceDirectory = path.resolve(rootDirectory, srcDir);
+  const ignorePatterns = config.ignorePatterns || [];
 
   if (!fs.existsSync(sourceDirectory)) {
     console.error(`Source directory not found: ${sourceDirectory}`);
     process.exit(1);
   }
 
-  const scanResults = scanDirectory(sourceDirectory, rootDirectory);
+  let scanResults = scanDirectory(sourceDirectory, rootDirectory, ignorePatterns);
+
+  if (flags.staged) {
+    const stagedFiles = getStagedFiles(rootDirectory);
+    if (stagedFiles && stagedFiles.length > 0) {
+      const stagedSet = new Set(stagedFiles.map((f) => f.split(path.sep).join("/")));
+      scanResults = Object.fromEntries(
+        Object.entries(scanResults).filter(([file]) => stagedSet.has(file)),
+      );
+    }
+  }
+
   const countsOnly = Object.fromEntries(
     Object.entries(scanResults).map(([f, data]) => [f, data.counts]),
   );
@@ -159,6 +197,15 @@ export function run(args = process.argv.slice(2)) {
     }
   }
 
+  if (flags.githubActions) {
+    for (const [filePath, data] of Object.entries(scanResults)) {
+      for (const v of data.violations) {
+        const msg = `${v.category}: '${v.snippet}'. ${v.suggestion || ""}`;
+        console.log(`::error file=${filePath},line=${v.line},col=${v.column}::${msg}`);
+      }
+    }
+  }
+
   if (flags.format === "json") {
     const reportJson = JSON.stringify(
       {
@@ -185,8 +232,7 @@ export function run(args = process.argv.slice(2)) {
     process.exit(regressions.length > 0 ? 1 : 0);
   }
 
-  // Default Console Output
-  if (flags.verbose || regressions.length > 0) {
+  if (flags.verbose || (regressions.length > 0 && !flags.githubActions)) {
     console.log("\n🔍 --- Kumo UI Drift Violations & Details ---");
     for (const [filePath, data] of Object.entries(scanResults)) {
       if (data.violations.length > 0) {

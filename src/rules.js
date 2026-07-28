@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 export const DEFAULT_CATEGORIES = [
   "rawControls",
   "hardcodedColors",
@@ -42,3 +45,18 @@ export const SUGGESTIONS = {
     forbiddenImports: "Import components from `@cloudflare/kumo` instead of third-party UI libraries",
   },
 };
+
+export function loadConfigFile(rootDirectory) {
+  const configNames = ["kumo-drift.config.json", ".kumodriftrc.json"];
+  for (const name of configNames) {
+    const p = path.resolve(rootDirectory, name);
+    if (fs.existsSync(p)) {
+      try {
+        return JSON.parse(fs.readFileSync(p, "utf8"));
+      } catch (err) {
+        console.warn(`Warning: Failed to parse config file ${name}: ${err.message}`);
+      }
+    }
+  }
+  return {};
+}
