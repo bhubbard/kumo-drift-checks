@@ -7,6 +7,10 @@ function parseArgs(args) {
   const flags = {
     update: false,
     help: false,
+    verbose: false,
+    strict: false,
+    format: "text",
+    output: null,
     src: "src",
     baseline: "scripts/kumo-drift-baseline.json",
     cwd: process.cwd(),
@@ -18,6 +22,14 @@ function parseArgs(args) {
       flags.update = true;
     } else if (arg === "--help" || arg === "-h") {
       flags.help = true;
+    } else if (arg === "--verbose" || arg === "-v") {
+      flags.verbose = true;
+    } else if (arg === "--strict") {
+      flags.strict = true;
+    } else if (arg === "--format" || arg === "-f") {
+      flags.format = args[++i] || "text";
+    } else if (arg === "--output" || arg === "-o") {
+      flags.output = args[++i];
     } else if (arg === "--src" || arg === "-s") {
       flags.src = args[++i];
     } else if (arg === "--baseline" || arg === "-b") {
@@ -26,6 +38,8 @@ function parseArgs(args) {
       flags.src = arg.split("=")[1];
     } else if (arg.startsWith("--baseline=")) {
       flags.baseline = arg.split("=")[1];
+    } else if (arg.startsWith("--format=")) {
+      flags.format = arg.split("=")[1];
     }
   }
 
@@ -40,16 +54,56 @@ Usage:
   npx kumo-drift-check [options]
 
 Options:
-  -u, --update        Update/overwrite the baseline file with current scan results
+  -u, --update        Update/overwrite baseline JSON file with current scan results
+  -v, --verbose       Print detailed line numbers, code snippets, and fix suggestions
+  --strict            Fail if any violation exists, ignoring the baseline file
+  -f, --format <fmt>  Output format: "text" (default), "json", or "markdown"
+  -o, --output <file> Write report output to specified file path
   -s, --src <dir>     Relative path to source directory (default: "src")
-  -b, --baseline <file> Path to baseline JSON file (default: "scripts/kumo-drift-baseline.json")
+  -b, --baseline <f>  Path to baseline JSON file (default: "scripts/kumo-drift-baseline.json")
   -h, --help          Show this help message
 
 Examples:
   npx kumo-drift-check
+  npx kumo-drift-check --verbose
+  npx kumo-drift-check --format markdown --output kumo-audit.md
   npx kumo-drift-check --update
-  npx kumo-drift-check --src apps/dashboard/src --baseline .kumo-drift-baseline.json
 `);
+}
+
+function generateMarkdownReport(results, regressions, baseline) {
+  let md = `# Kumo UI Compliance & Drift Audit Report\n\n`;
+  md += `Audit timestamp: \`${new Date().toISOString()}\`\n\n`;
+
+  let totalViolations = 0;
+  for (const item of Object.values(results)) {
+    for (const count of Object.values(item.counts)) totalViolations += count;
+  }
+
+  md += `## Summary\n\n`;
+  md += `- **Files Flagged**: ${Object.keys(results).length}\n`;
+  md += `- **Total Violations**: ${totalViolations}\n`;
+  md += `- **Status**: ${regressions.length > 0 ? "❌ **Failed (Regressions Detected)**" : "✅ **Passed**"}\n\n`;
+
+  if (regressions.length > 0) {
+    md += `### Regressions\n\n`;
+    for (const reg of regressions) {
+      md += `- ❌ ${reg}\n`;
+    }
+    md += `\n`;
+  }
+
+  md += `## Breakdown by File\n\n`;
+  md += `| File | Raw Controls | Hardcoded Colors | Legacy Classes | Unsafe Tailwind Colors | Forbidden Imports | Total |\n`;
+  md += `| --- | --- | --- | --- | --- | --- | --- |\n`;
+
+  for (const [file, item] of Object.entries(results)) {
+    const c = item.counts;
+    const fileTotal = Object.values(c).reduce((a, b) => a + b, 0);
+    md += `| \`${file}\` | ${c.rawControls} | ${c.hardcodedColors} | ${c.legacyClasses} | ${c.unsafeTailwindColors} | ${c.forbiddenImports} | **${fileTotal}** |\n`;
+  }
+
+  return md;
 }
 
 export function run(args = process.argv.slice(2)) {
@@ -69,39 +123,86 @@ export function run(args = process.argv.slice(2)) {
     process.exit(1);
   }
 
-  const current = scanDirectory(sourceDirectory, rootDirectory);
+  const scanResults = scanDirectory(sourceDirectory, rootDirectory);
+  const countsOnly = Object.fromEntries(
+    Object.entries(scanResults).map(([f, data]) => [f, data.counts]),
+  );
 
   if (flags.update) {
     const dir = path.dirname(baselinePath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(baselinePath, `${JSON.stringify(current, null, 2)}\n`);
+    fs.writeFileSync(baselinePath, `${JSON.stringify(countsOnly, null, 2)}\n`);
     console.log(`Updated Kumo drift baseline: ${path.relative(rootDirectory, baselinePath)}`);
     process.exit(0);
   }
 
-  if (!fs.existsSync(baselinePath)) {
-    console.error(
-      `Kumo drift baseline is missing (${path.relative(rootDirectory, baselinePath)}). Run with --update to create it.`,
-    );
-    process.exit(1);
+  let baseline = {};
+  if (!flags.strict) {
+    if (!fs.existsSync(baselinePath)) {
+      console.error(
+        `Kumo drift baseline is missing (${path.relative(rootDirectory, baselinePath)}). Run with --update to create it or --strict to enforce 0 violations.`,
+      );
+      process.exit(1);
+    }
+    baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
   }
 
-  const baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
   const regressions = [];
-
-  for (const [filePath, counts] of Object.entries(current)) {
-    const allowed = baseline[filePath] ?? emptyCounts();
+  for (const [filePath, data] of Object.entries(scanResults)) {
+    const allowed = flags.strict ? emptyCounts() : (baseline[filePath] ?? emptyCounts());
     for (const category of DEFAULT_CATEGORIES) {
-      if (counts[category] > (allowed[category] ?? 0)) {
+      if (data.counts[category] > (allowed[category] ?? 0)) {
         regressions.push(
-          `${filePath}: ${category} increased from ${allowed[category] ?? 0} to ${counts[category]}`,
+          `${filePath}: ${category} increased from ${allowed[category] ?? 0} to ${data.counts[category]}`,
         );
       }
     }
   }
 
+  if (flags.format === "json") {
+    const reportJson = JSON.stringify(
+      {
+        summary: {
+          flaggedFiles: Object.keys(scanResults).length,
+          regressionsCount: regressions.length,
+          status: regressions.length > 0 ? "failed" : "passed",
+        },
+        regressions,
+        scanResults,
+      },
+      null,
+      2,
+    );
+    if (flags.output) fs.writeFileSync(flags.output, reportJson);
+    else console.log(reportJson);
+    process.exit(regressions.length > 0 ? 1 : 0);
+  }
+
+  if (flags.format === "markdown") {
+    const mdReport = generateMarkdownReport(scanResults, regressions, baseline);
+    if (flags.output) fs.writeFileSync(flags.output, mdReport);
+    else console.log(mdReport);
+    process.exit(regressions.length > 0 ? 1 : 0);
+  }
+
+  // Default Console Output
+  if (flags.verbose || regressions.length > 0) {
+    console.log("\n🔍 --- Kumo UI Drift Violations & Details ---");
+    for (const [filePath, data] of Object.entries(scanResults)) {
+      if (data.violations.length > 0) {
+        console.log(`\n📄 ${filePath}:`);
+        for (const v of data.violations) {
+          console.log(`   └─ [L${v.line}:${v.column}] ${v.category}: '${v.snippet}'`);
+          if (v.suggestion) {
+            console.log(`      💡 Suggestion: ${v.suggestion}`);
+          }
+        }
+      }
+    }
+  }
+
   if (regressions.length > 0) {
-    console.error("Kumo UI drift detected:\n");
+    console.error("\n❌ Kumo UI drift detected:\n");
     for (const regression of regressions) console.error(`  - ${regression}`);
     console.error(
       "\nUse Kumo primitives/semantic tokens, or intentionally refresh the baseline with `npx kumo-drift-check --update` after review.",
@@ -110,13 +211,13 @@ export function run(args = process.argv.slice(2)) {
   }
 
   const debtReduced = Object.entries(baseline).some(([filePath, allowed]) => {
-    const counts = current[filePath] ?? emptyCounts();
-    return DEFAULT_CATEGORIES.some((category) => counts[category] < (allowed[category] ?? 0));
+    const currentCounts = countsOnly[filePath] ?? emptyCounts();
+    return DEFAULT_CATEGORIES.some((category) => currentCounts[category] < (allowed[category] ?? 0));
   });
 
   console.log(
     debtReduced
-      ? "Kumo drift check passed (existing debt was reduced; refresh the baseline when the change is intentional)."
-      : "Kumo drift check passed.",
+      ? "✅ Kumo drift check passed (existing debt was reduced; refresh the baseline when the change is intentional)."
+      : "✅ Kumo drift check passed.",
   );
 }

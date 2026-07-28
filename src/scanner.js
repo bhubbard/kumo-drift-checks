@@ -8,13 +8,15 @@ import {
   HARDCODED_COLOR_PATTERN,
   LEGACY_CLASS_PATTERN,
   UNSAFE_TAILWIND_COLOR_PATTERN,
+  SUGGESTIONS,
 } from "./rules.js";
 
-export function listSourceFiles(directory) {
+export function listSourceFiles(directory, ignorePatterns = []) {
   if (!fs.existsSync(directory)) return [];
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const entryPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) return listSourceFiles(entryPath);
+    if (ignorePatterns.some((pattern) => entryPath.includes(pattern))) return [];
+    if (entry.isDirectory()) return listSourceFiles(entryPath, ignorePatterns);
     return /\.(?:ts|tsx)$/.test(entry.name) && !/\.test\.(?:ts|tsx)$/.test(entry.name)
       ? [entryPath]
       : [];
@@ -26,7 +28,7 @@ export function emptyCounts() {
 }
 
 function countMatches(value, pattern) {
-  return [...value.matchAll(pattern)].length;
+  return [...value.matchAll(pattern)];
 }
 
 export function scanFile(filePath) {
@@ -39,24 +41,52 @@ export function scanFile(filePath) {
     filePath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
   const counts = emptyCounts();
+  const violations = [];
 
-  function inspectText(value) {
-    counts.hardcodedColors += countMatches(value, HARDCODED_COLOR_PATTERN);
-    counts.legacyClasses += countMatches(value, LEGACY_CLASS_PATTERN);
-    counts.unsafeTailwindColors += countMatches(value, UNSAFE_TAILWIND_COLOR_PATTERN);
+  function addViolation(category, node, matchText, suggestion = null) {
+    counts[category] += 1;
+    const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart());
+    violations.push({
+      category,
+      line: line + 1,
+      column: character + 1,
+      snippet: matchText.trim(),
+      suggestion: suggestion || SUGGESTIONS.general[category] || null,
+    });
+  }
+
+  function inspectTextNode(node, text) {
+    for (const match of countMatches(text, HARDCODED_COLOR_PATTERN)) {
+      addViolation("hardcodedColors", node, match[0]);
+    }
+    for (const match of countMatches(text, LEGACY_CLASS_PATTERN)) {
+      const cls = match[0];
+      const suggestion = SUGGESTIONS.legacyClasses[cls] || SUGGESTIONS.general.legacyClasses;
+      addViolation("legacyClasses", node, cls, suggestion);
+    }
+    for (const match of countMatches(text, UNSAFE_TAILWIND_COLOR_PATTERN)) {
+      addViolation("unsafeTailwindColors", node, match[0]);
+    }
   }
 
   function visit(node) {
     if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
       if (DEFAULT_FORBIDDEN_IMPORT_PATTERNS.some((pattern) => pattern.test(node.moduleSpecifier.text))) {
-        counts.forbiddenImports += 1;
+        addViolation(
+          "forbiddenImports",
+          node,
+          node.getText(sourceFile),
+          `Remove non-Kumo UI library import '${node.moduleSpecifier.text}'`,
+        );
       }
     }
 
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tagName = node.tagName;
       if (ts.isIdentifier(tagName) && DEFAULT_RAW_CONTROLS.has(tagName.text)) {
-        counts.rawControls += 1;
+        const tagStr = tagName.text;
+        const suggestion = SUGGESTIONS.rawControls[tagStr] || SUGGESTIONS.general.rawControls;
+        addViolation("rawControls", node, `<${tagStr}>`, suggestion);
       }
     }
 
@@ -67,25 +97,27 @@ export function scanFile(filePath) {
       ts.isTemplateMiddle(node) ||
       ts.isTemplateTail(node)
     ) {
-      inspectText(node.text);
+      inspectTextNode(node, node.text);
     }
 
     ts.forEachChild(node, visit);
   }
 
   visit(sourceFile);
-  return counts;
+  return { counts, violations };
 }
 
-export function scanDirectory(sourceDirectory, rootDirectory) {
-  const files = listSourceFiles(sourceDirectory);
-  return Object.fromEntries(
-    files
-      .sort()
-      .map((filePath) => [
-        path.relative(rootDirectory, filePath).split(path.sep).join("/"),
-        scanFile(filePath),
-      ])
-      .filter(([, counts]) => DEFAULT_CATEGORIES.some((category) => counts[category] > 0)),
-  );
+export function scanDirectory(sourceDirectory, rootDirectory, ignorePatterns = []) {
+  const files = listSourceFiles(sourceDirectory, ignorePatterns);
+  const results = {};
+
+  for (const filePath of files.sort()) {
+    const relPath = path.relative(rootDirectory, filePath).split(path.sep).join("/");
+    const { counts, violations } = scanFile(filePath);
+    if (DEFAULT_CATEGORIES.some((cat) => counts[cat] > 0)) {
+      results[relPath] = { counts, violations };
+    }
+  }
+
+  return results;
 }
