@@ -1,0 +1,27 @@
+{
+  "name": "kumo-drift-check",
+  "version": "1.0.0",
+  "description": "CLI tool & linter for detecting Kumo UI compliance and design system drift",
+  "type": "module",
+  "bin": {
+    "kumo-drift": "./bin/kumo-drift.js",
+    "kumo-drift-check": "./bin/kumo-drift.js"
+  },
+  "main": "./src/index.js",
+  "scripts": {
+    "test": "node ./bin/kumo-drift.js --help"
+  },
+  "keywords": [
+    "kumo",
+    "kumo-ui",
+    "design-system",
+    "drift",
+    "lint",
+    "cloudflare"
+  ],
+  "author": "Brandon Hubbard",
+  "license": "MIT",
+  "dependencies": {
+    "typescript": "^5.0.0"
+  }
+}
