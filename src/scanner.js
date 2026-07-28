@@ -44,6 +44,8 @@ export function scanFile(filePath) {
   );
   const counts = emptyCounts();
   const violations = [];
+  let totalJsxElements = 0;
+  let rawControlCount = 0;
 
   function addViolation(category, node, matchText, suggestion = null) {
     counts[category] += 1;
@@ -122,10 +124,12 @@ export function scanFile(filePath) {
     }
 
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      totalJsxElements += 1;
       const tagName = node.tagName;
       if (ts.isIdentifier(tagName)) {
         const tagStr = tagName.text;
         if (DEFAULT_RAW_CONTROLS.has(tagStr)) {
+          rawControlCount += 1;
           const suggestion = SUGGESTIONS.rawControls[tagStr] || SUGGESTIONS.general.rawControls;
           addViolation("rawControls", node, `<${tagStr}>`, suggestion);
         } else if (KUMO_COMPONENT_SCHEMAS[tagStr]) {
@@ -148,20 +152,29 @@ export function scanFile(filePath) {
   }
 
   visit(sourceFile);
-  return { counts, violations };
+  return { counts, violations, totalJsxElements, rawControlCount };
 }
 
 export function scanDirectory(sourceDirectory, rootDirectory, ignorePatterns = []) {
   const files = listSourceFiles(sourceDirectory, ignorePatterns);
   const results = {};
+  let globalTotalJsx = 0;
+  let globalRawControls = 0;
 
   for (const filePath of files.sort()) {
     const relPath = path.relative(rootDirectory, filePath).split(path.sep).join("/");
-    const { counts, violations } = scanFile(filePath);
+    const { counts, violations, totalJsxElements, rawControlCount } = scanFile(filePath);
+    globalTotalJsx += totalJsxElements;
+    globalRawControls += rawControlCount;
+
     if (DEFAULT_CATEGORIES.some((cat) => counts[cat] > 0)) {
-      results[relPath] = { counts, violations };
+      results[relPath] = { counts, violations, totalJsxElements, rawControlCount };
     }
   }
 
-  return results;
+  const kumoScore = globalTotalJsx > 0
+    ? (((globalTotalJsx - globalRawControls) / globalTotalJsx) * 100).toFixed(1)
+    : "100.0";
+
+  return { results, stats: { totalJsxElements: globalTotalJsx, rawControlCount: globalRawControls, kumoScore } };
 }

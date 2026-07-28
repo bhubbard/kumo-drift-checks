@@ -79,14 +79,6 @@ Options:
 
 Config Files:
   Automatically loads configuration from 'kumo-drift.config.json' or '.kumodriftrc.json' if present.
-
-Examples:
-  npx kumo-drift-check --fix
-  npx kumo-drift-check --verbose
-  npx kumo-drift-check --staged
-  npx kumo-drift-check --github-actions
-  npx kumo-drift-check --format markdown --output kumo-audit.md
-  npx kumo-drift-check --update
 `);
 }
 
@@ -99,7 +91,7 @@ function getStagedFiles(cwd) {
   }
 }
 
-function generateMarkdownReport(results, regressions, baseline) {
+function generateMarkdownReport(results, regressions, baseline, stats) {
   let md = `# Kumo UI Compliance & Drift Audit Report\n\n`;
   md += `Audit timestamp: \`${new Date().toISOString()}\`\n\n`;
 
@@ -109,6 +101,8 @@ function generateMarkdownReport(results, regressions, baseline) {
   }
 
   md += `## Summary\n\n`;
+  md += `- **Kumo Adoption Score**: **${stats.kumoScore}%**\n`;
+  md += `- **Total JSX Elements**: ${stats.totalJsxElements}\n`;
   md += `- **Files Flagged**: ${Object.keys(results).length}\n`;
   md += `- **Total Violations**: ${totalViolations}\n`;
   md += `- **Status**: ${regressions.length > 0 ? "❌ **Failed (Regressions Detected)**" : "✅ **Passed**"}\n\n`;
@@ -155,12 +149,14 @@ export function run(args = process.argv.slice(2)) {
     process.exit(1);
   }
 
-  let scanResults = scanDirectory(sourceDirectory, rootDirectory, ignorePatterns);
+  let { results: scanResults, stats } = scanDirectory(sourceDirectory, rootDirectory, ignorePatterns);
 
   if (flags.fix) {
     const count = autoFixDirectory(scanResults, rootDirectory);
     console.log(`✨ Auto-fixed Kumo UI issues across ${count} files.`);
-    scanResults = scanDirectory(sourceDirectory, rootDirectory, ignorePatterns);
+    const reScan = scanDirectory(sourceDirectory, rootDirectory, ignorePatterns);
+    scanResults = reScan.results;
+    stats = reScan.stats;
   }
 
   if (flags.staged) {
@@ -221,6 +217,8 @@ export function run(args = process.argv.slice(2)) {
     const reportJson = JSON.stringify(
       {
         summary: {
+          kumoScore: `${stats.kumoScore}%`,
+          totalJsxElements: stats.totalJsxElements,
           flaggedFiles: Object.keys(scanResults).length,
           regressionsCount: regressions.length,
           status: regressions.length > 0 ? "failed" : "passed",
@@ -237,7 +235,7 @@ export function run(args = process.argv.slice(2)) {
   }
 
   if (flags.format === "markdown") {
-    const mdReport = generateMarkdownReport(scanResults, regressions, baseline);
+    const mdReport = generateMarkdownReport(scanResults, regressions, baseline, stats);
     if (flags.output) fs.writeFileSync(flags.output, mdReport);
     else console.log(mdReport);
     process.exit(regressions.length > 0 ? 1 : 0);
@@ -274,7 +272,7 @@ export function run(args = process.argv.slice(2)) {
 
   console.log(
     debtReduced
-      ? "✅ Kumo drift check passed (existing debt was reduced; refresh the baseline when the change is intentional)."
-      : "✅ Kumo drift check passed.",
+      ? `✅ Kumo drift check passed [Kumo Adoption Score: ${stats.kumoScore}%] (existing debt was reduced; refresh baseline when intentional).`
+      : `✅ Kumo drift check passed [Kumo Adoption Score: ${stats.kumoScore}%].`,
   );
 }
