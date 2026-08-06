@@ -23,5 +23,15 @@
   "license": "MIT",
   "dependencies": {
     "typescript": "^5.0.0"
+  },
+  "devDependencies": {
+    "vite-plus": "^0.2.6"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": "12.0.2",
+      "onFail": "download"
+    }
   }
 }
