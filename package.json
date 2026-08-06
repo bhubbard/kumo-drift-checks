@@ -9,7 +9,8 @@
   },
   "main": "./src/index.js",
   "scripts": {
-    "test": "node ./bin/kumo-drift.js --help"
+    "test": "node ./bin/kumo-drift.js --help",
+    "commitlint": "vite-plus-commitlint"
   },
   "keywords": [
     "kumo",
@@ -25,7 +26,8 @@
     "typescript": "^5.0.0"
   },
   "devDependencies": {
-    "vite-plus": "^0.2.6"
+    "vite-plus": "^0.2.6",
+    "vite-plus-commitlint": "^1.1.3"
   },
   "devEngines": {
     "packageManager": {
